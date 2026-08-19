@@ -26,6 +26,16 @@ on an Arduino connected over USB serial.
 Target Python 3.11. Firmware is Arduino C++ (`.ino`) using the bundled `Servo`
 library.
 
+## Environment and dependencies
+
+- Use `pip` only. `uv` is blocked on this network and must not be used.
+- Install with `pip install -r requirements.txt`; add new packages by editing
+  `requirements.txt` and re-running that command.
+- Virtual environments are created with `python -m venv .venv` — not `uv venv`.
+- Keep dependency state in `requirements.txt`. Do not introduce `uv.lock`,
+  `pyproject.toml`-driven `uv sync`, Poetry, pipenv, or conda.
+
+
 ## Architecture
 
 Three threads. This split is non-negotiable — do not collapse it.
@@ -66,7 +76,7 @@ firmware/hand/hand.ino
   Never write to the port once per captured frame.
 
 ### Video display
-
+Update this such that it 
 - Convert BGR→RGB, then build the `QImage` and **always** `.copy()` it before
   emitting — the numpy buffer is not owned by Qt and will be reused.
 - Draw landmarks with `cv2.line` / `cv2.circle` onto the frame *before*
@@ -104,3 +114,5 @@ firmware/hand/hand.ino
   only ~8 discrete poses. Use the 21 continuous `hand_landmarks`.
 - Do not add asyncio. The concurrency model is Qt threads.
 - Do not block the GUI thread with `time.sleep()`, `cap.read()`, or serial I/O.
+- Do not run `uv`, `uvx`, `uv pip`, `uv run`, or `uv sync` — the tool is
+  network-blocked. Use `pip` and `python -m venv` instead.
