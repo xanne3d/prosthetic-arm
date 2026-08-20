@@ -9,9 +9,27 @@ on an Arduino connected over USB serial.
 ## Hardware
 
 - InMoov right hand + forearm, 3D printed, tendon-driven (braided line)
-- 6 servos: thumb, index, middle, ring, pinky, wrist
-- Arduino Uno/Mega, servos on PWM pins, **separate 5-6V supply**, common ground
+- Arduino Uno, servos on PWM pins, **separate 5-6V supply**, common ground
 - USB webcam, 640x480 @ 30 FPS
+
+### Servo pin map (Arduino Uno)
+
+| Servo | Finger | Uno pin | Wire index |
+|---|---|---|---|
+| 1 | thumb  | D3  | `t` |
+| 2 | index  | D5  | `i` |
+| 3 | middle | D6  | `m` |
+| 4 | ring   | D9  | `r` |
+| 5 | pinky  | D10 | `p` |
+| 6 | wrist  | D11 | `w` |
+
+This map is the wiring source of truth. It is mirrored in `SERVO_CONFIG` in
+[firmware/hand/main.cpp](firmware/hand/main.cpp), indexed by the `ServoId` enum
+in the same `t,i,m,r,p,w` order as the wire protocol. Change both together.
+
+The `Servo` library drives all six pins in software off Timer1, so D9 and D10
+lose `analogWrite()` — that is expected and affects nothing here. The host has
+no knowledge of pin numbers; it only orders the six values.
 
 ## Stack
 
@@ -23,8 +41,8 @@ on an Arduino connected over USB serial.
 | Serial | pyserial | Not `QSerialPort` — keep serial off the Qt event loop |
 | Math | numpy | Curl computation and smoothing |
 
-Target Python 3.11. Firmware is Arduino C++ (`.ino`) using the bundled `Servo`
-library.
+Target Python 3.12. Firmware is Arduino C++ built with PlatformIO (`pio run`,
+`pio run -t upload`) using the bundled `Servo` library.
 
 ## Environment and dependencies
 
@@ -58,7 +76,8 @@ core/state.py        AngleState dataclass + threading.Lock
 core/vision.py       VisionWorker(QObject) — capture + MediaPipe
 core/kinematics.py   landmarks → per-finger curl → servo angles
 core/serial_io.py    SerialWorker(QObject) — port enumeration + writes
-firmware/hand/hand.ino
+platformio.ini       firmware build config, points src_dir at firmware/hand
+firmware/hand/main.cpp
 ```
 
 ## Rules the AI must follow
@@ -76,7 +95,7 @@ firmware/hand/hand.ino
   Never write to the port once per captured frame.
 
 ### Video display
-Update this such that it 
+
 - Convert BGR→RGB, then build the `QImage` and **always** `.copy()` it before
   emitting — the numpy buffer is not owned by Qt and will be reused.
 - Draw landmarks with `cv2.line` / `cv2.circle` onto the frame *before*

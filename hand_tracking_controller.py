@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -37,12 +38,14 @@ MODEL_PATH = str(Path(__file__).parent / "hand_landmarker.task")
 CAMERA_INDEX = 1
 
 BAUD_RATE = 115200
-SERVO_MIN_ANGLE = 0
-SERVO_MAX_ANGLE = 90
-WRIST_ANGLE = 0  # wrist servo is not tracked yet; hold it at neutral
+SERVO_MIN_ANGLE = 45
+SERVO_MAX_ANGLE = 125
+WRIST_ANGLE = SERVO_MIN_ANGLE  # wrist is not tracked yet; hold it at safe neutral
 SERIAL_INTERVAL_MS = 33  # ~30 Hz, decoupled from the frame rate
-CURL_ALPHA = 0.25
-CURL_MAX_STEP = 0.05  # per frame, so a full open->closed sweep takes ~20 frames
+SERIAL_HEARTBEAT_MS = 250  # refresh firmware before its 500 ms safety timeout
+CURL_ALPHA = 0.25  # eases toward the target, moving a quarter of the way each frame
+CURL_MAX_STEP = 0.9  # caps that step, so a full open->closed sweep takes ~40 frames
+HAND_LOST_GRACE_FRAMES = 15  # ~0.5 s at 30 FPS of holding the pose before relaxing
 
 BaseOptions = mp.tasks.BaseOptions
 HandLandmarker = mp.tasks.vision.HandLandmarker
@@ -61,6 +64,10 @@ HAND_CONNECTIONS = [
 WRIST = 0
 MIDDLE_MCP = 9
 FINGERTIPS = {"thumb": 4, "index": 8, "middle": 12, "ring": 16, "pinky": 20}
+
+
+def clamp_servo_angle(angle: int) -> int:
+    return max(SERVO_MIN_ANGLE, min(SERVO_MAX_ANGLE, int(angle)))
 
 
 class LandmarkState:
@@ -95,8 +102,12 @@ class AngleState:
         self._angles = {name: SERVO_MIN_ANGLE for name in FINGERTIPS}
 
     def set_angles(self, angles: dict[str, int]) -> None:
+        safe_angles = {
+            name: clamp_servo_angle(angles.get(name, SERVO_MIN_ANGLE))
+            for name in FINGERTIPS
+        }
         with self._lock:
-            self._angles = dict(angles)
+            self._angles = safe_angles
 
     def get_angles(self) -> dict[str, int]:
         with self._lock:
@@ -109,10 +120,12 @@ def curls_to_angles(curls: dict[str, float]) -> dict[str, int]:
     return {
         name: max(
             SERVO_MIN_ANGLE,
-            min(SERVO_MAX_ANGLE, int(round(SERVO_MIN_ANGLE + curls[name] * span))),
+            min(
+                SERVO_MAX_ANGLE,
+                int(round(SERVO_MIN_ANGLE + curls.get(name, 0.0) * span)),
+            ),
         )
         for name in FINGERTIPS
-        if name in curls
     }
 
 
@@ -140,19 +153,18 @@ class CurlSmoother:
     ) -> None:
         self._alpha = alpha
         self._max_step = max_step
-        self._values: dict[str, float] | None = None
+        self._values: dict[str, float] = {}
 
-    def reset(self) -> None:
-        self._values = None
+    def hold(self) -> dict[str, float]:
+        return dict(self._values)
+
+    def relax(self) -> dict[str, float]:
+        return self.update({name: 0.0 for name in self._values})
 
     def update(self, curls: dict[str, float]) -> dict[str, float]:
-        if self._values is None:
-            self._values = dict(curls)
-            return dict(curls)
-
         smoothed: dict[str, float] = {}
         for name, target in curls.items():
-            previous = self._values.get(name, target)
+            previous = self._values.get(name, 0.0)
             step = self._alpha * (target - previous)
             step = max(-self._max_step, min(self._max_step, step))
             smoothed[name] = max(0.0, min(1.0, previous + step))
@@ -166,7 +178,7 @@ class VisionWorker(QObject):
 
     frame_ready = Signal(QImage)
     curls_ready = Signal(dict)
-    hand_lost = Signal()
+    tracking_changed = Signal(bool)
     camera_status = Signal(str)
     error = Signal(str)
     finished = Signal()
@@ -212,6 +224,8 @@ class VisionWorker(QObject):
         cap: cv2.VideoCapture | None = None
         active_index: int | None = None
         frame_index = 0  # LIVE_STREAM rejects non-monotonic timestamps
+        missing_frames = 0
+        was_tracking: bool | None = None
 
         try:
             with HandLandmarker.create_from_options(options) as landmarker:
@@ -263,11 +277,26 @@ class VisionWorker(QObject):
                     points, curls = self._state.get()
                     if points:
                         self._draw(frame, points)
+
                     if curls:
-                        self.curls_ready.emit(self._smoother.update(curls))
+                        missing_frames = 0
+                        smoothed = self._smoother.update(curls)
                     else:
-                        self._smoother.reset()
-                        self.hand_lost.emit()
+                        missing_frames += 1
+                        smoothed = (
+                            self._smoother.hold()
+                            if missing_frames <= HAND_LOST_GRACE_FRAMES
+                            else self._smoother.relax()
+                        )
+                    if smoothed:
+                        self.curls_ready.emit(smoothed)
+
+                    # Brief dropouts still count as tracking, so the pose is held
+                    # instead of snapping open.
+                    tracking = missing_frames <= HAND_LOST_GRACE_FRAMES
+                    if tracking != was_tracking:
+                        was_tracking = tracking
+                        self.tracking_changed.emit(tracking)
 
                     rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
                     height, width, _ = rgb.shape
@@ -322,6 +351,7 @@ class SerialWorker(QObject):
         self._port: serial.Serial | None = None
         self._timer: QTimer | None = None
         self._last_sent: dict[str, int] | None = None
+        self._last_sent_at = 0.0
 
     @Slot()
     def start(self) -> None:
@@ -345,6 +375,7 @@ class SerialWorker(QObject):
             return
 
         self._last_sent = None
+        self._last_sent_at = 0.0
         if self._timer is not None:
             self._timer.start()
         self.log_message.emit(f"opened {port_name} at {BAUD_RATE} baud")
@@ -378,14 +409,20 @@ class SerialWorker(QObject):
         if self._port is None:
             return
 
-        angles = self._state.get_angles()
+        state_angles = self._state.get_angles()
+        angles = {
+            name: clamp_servo_angle(state_angles.get(name, SERVO_MIN_ANGLE))
+            for name in FINGERTIPS
+        }
         unchanged = self._last_sent is not None and all(
             abs(angles[name] - self._last_sent[name]) <= 1 for name in angles
         )
+        now = time.monotonic()
+        heartbeat_due = (now - self._last_sent_at) * 1000 >= SERIAL_HEARTBEAT_MS
 
         try:
             self._drain_input(self._port)
-            if unchanged:
+            if unchanged and not heartbeat_due:
                 return
             line = ",".join(str(angles[name]) for name in FINGERTIPS) + f",{WRIST_ANGLE}\n"
             self._port.write(line.encode("ascii"))
@@ -398,6 +435,7 @@ class SerialWorker(QObject):
 
         self.log_message.emit(f"TX  {line.strip()}")
         self._last_sent = angles
+        self._last_sent_at = now
 
 
 class VideoWidget(QLabel):
@@ -469,7 +507,7 @@ class MainWindow(QMainWindow):
 
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("Hand Landmarker — PySide6 demo")
+        self.setWindowTitle("Vision Hand Tracking Controller - By Roxanne Moeen")
 
         self._video = VideoWidget()
         self._value_labels: dict[str, QLabel] = {}
@@ -606,7 +644,7 @@ class MainWindow(QMainWindow):
 
         self._log_view = QPlainTextEdit()
         self._log_view.setReadOnly(True)
-        self._log_view.setMaximumBlockCount(1000)  # ring buffer, not unbounded growth
+        self._log_view.setMaximumBlockCount(20000)  # ~11 min of TX at 30 Hz
         self._log_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
         log_font = QFont("Consolas")
         log_font.setStyleHint(QFont.StyleHint.Monospace)
@@ -614,12 +652,15 @@ class MainWindow(QMainWindow):
 
         self._log_enabled = QCheckBox("Log serial traffic")
         self._log_enabled.setChecked(True)
+        copy_log_button = QPushButton("Copy all")
+        copy_log_button.clicked.connect(self._copy_log)
         clear_log_button = QPushButton("Clear")
         clear_log_button.clicked.connect(self._log_view.clear)
 
         log_controls = QHBoxLayout()
         log_controls.addWidget(self._log_enabled)
         log_controls.addStretch(1)
+        log_controls.addWidget(copy_log_button)
         log_controls.addWidget(clear_log_button)
 
         log_panel = QVBoxLayout()
@@ -647,7 +688,7 @@ class MainWindow(QMainWindow):
         self._thread.started.connect(self._worker.start)
         self._worker.frame_ready.connect(self._video.set_frame)
         self._worker.curls_ready.connect(self._on_curls)
-        self._worker.hand_lost.connect(self._on_hand_lost)
+        self._worker.tracking_changed.connect(self._on_tracking_changed)
         self._worker.camera_status.connect(self._camera_status.setText)
         self._worker.error.connect(self._on_error)
         self._thread.start()
@@ -667,6 +708,10 @@ class MainWindow(QMainWindow):
 
         self._refresh_ports()
 
+    @Slot()
+    def _copy_log(self) -> None:
+        QApplication.clipboard().setText(self._log_view.toPlainText())
+
     @Slot(str)
     def _append_log(self, message: str) -> None:
         if not self._log_enabled.isChecked():
@@ -674,7 +719,8 @@ class MainWindow(QMainWindow):
         scrollbar = self._log_view.verticalScrollBar()
         follow_tail = scrollbar.value() == scrollbar.maximum()
         stamp = datetime.now().strftime("%H:%M:%S.%f")[:-3]
-        self._log_view.appendPlainText(f"{stamp}  {message}")
+        text = message.replace("\x00", "")  # NUL truncates the Windows clipboard on paste
+        self._log_view.appendPlainText(f"{stamp}  {text}")
         if not follow_tail:
             return
         scrollbar.setValue(scrollbar.maximum())
@@ -766,27 +812,23 @@ class MainWindow(QMainWindow):
 
     def _apply_angles(self, angles: dict[str, int]) -> None:
         self._angles.set_angles(angles)
-        for name, angle in angles.items():
+        for name, angle in self._angles.get_angles().items():
             self._angle_gauges[name].set_angle(angle)
             self._output_labels[name].setText(f"{name.capitalize()}: {angle}°")
 
     @Slot(dict)
     def _on_curls(self, curls: dict) -> None:
-        self._status.setText("Hand detected")
         for name, value in curls.items():
             self._value_labels[name].setText(f"{value:.2f}")
             self._bars[name].setValue(int(value * 100))
         if self._auto_radio.isChecked():
             self._apply_angles(curls_to_angles(curls))
 
-    @Slot()
-    def _on_hand_lost(self) -> None:
-        self._status.setText("No hand detected")
-        for name in FINGERTIPS:
-            self._value_labels[name].setText("--")
-            self._bars[name].setValue(0)
-        if self._auto_radio.isChecked():
-            self._apply_angles({name: SERVO_MIN_ANGLE for name in FINGERTIPS})
+    @Slot(bool)
+    def _on_tracking_changed(self, tracking: bool) -> None:
+        self._status.setText(
+            "Hand detected" if tracking else "No hand — relaxing to neutral"
+        )
 
     @Slot(str)
     def _on_error(self, message: str) -> None:

@@ -216,3 +216,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# PlatformIO
+.pio/
+# The Python template above ignores lib/, but PlatformIO uses it for private
+# libraries that must be committed.
+!lib/
