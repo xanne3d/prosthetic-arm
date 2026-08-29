@@ -8,29 +8,29 @@
         {
             "name": "PlatformIO",
             "includePath": [
-                "C:/Projects.Personal/prosthetic-arm/firmware/hand",
-                "C:/Projects.Personal/prosthetic-arm/.pio/libdeps/uno/Servo/src",
-                "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/cores/arduino",
-                "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/variants/standard",
-                "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/libraries/EEPROM/src",
-                "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/libraries/HID/src",
-                "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/libraries/SPI/src",
-                "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/libraries/SoftwareSerial/src",
-                "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/libraries/Wire/src",
+                "C:/projects/prosthetic-arm/firmware/hand",
+                "C:/projects/prosthetic-arm/.pio/libdeps/uno/Servo/src",
+                "C:/Users/ali/.platformio/packages/framework-arduino-avr/cores/arduino",
+                "C:/Users/ali/.platformio/packages/framework-arduino-avr/variants/standard",
+                "C:/Users/ali/.platformio/packages/framework-arduino-avr/libraries/EEPROM/src",
+                "C:/Users/ali/.platformio/packages/framework-arduino-avr/libraries/HID/src",
+                "C:/Users/ali/.platformio/packages/framework-arduino-avr/libraries/SPI/src",
+                "C:/Users/ali/.platformio/packages/framework-arduino-avr/libraries/SoftwareSerial/src",
+                "C:/Users/ali/.platformio/packages/framework-arduino-avr/libraries/Wire/src",
                 ""
             ],
             "browse": {
                 "limitSymbolsToIncludedHeaders": true,
                 "path": [
-                    "C:/Projects.Personal/prosthetic-arm/firmware/hand",
-                    "C:/Projects.Personal/prosthetic-arm/.pio/libdeps/uno/Servo/src",
-                    "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/cores/arduino",
-                    "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/variants/standard",
-                    "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/libraries/EEPROM/src",
-                    "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/libraries/HID/src",
-                    "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/libraries/SPI/src",
-                    "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/libraries/SoftwareSerial/src",
-                    "C:/Users/almoeen/.platformio/packages/framework-arduino-avr/libraries/Wire/src",
+                    "C:/projects/prosthetic-arm/firmware/hand",
+                    "C:/projects/prosthetic-arm/.pio/libdeps/uno/Servo/src",
+                    "C:/Users/ali/.platformio/packages/framework-arduino-avr/cores/arduino",
+                    "C:/Users/ali/.platformio/packages/framework-arduino-avr/variants/standard",
+                    "C:/Users/ali/.platformio/packages/framework-arduino-avr/libraries/EEPROM/src",
+                    "C:/Users/ali/.platformio/packages/framework-arduino-avr/libraries/HID/src",
+                    "C:/Users/ali/.platformio/packages/framework-arduino-avr/libraries/SPI/src",
+                    "C:/Users/ali/.platformio/packages/framework-arduino-avr/libraries/SoftwareSerial/src",
+                    "C:/Users/ali/.platformio/packages/framework-arduino-avr/libraries/Wire/src",
                     ""
                 ]
             },
@@ -45,7 +45,7 @@
             ],
             "cStandard": "gnu11",
             "cppStandard": "gnu++11",
-            "compilerPath": "C:/Users/almoeen/.platformio/packages/toolchain-atmelavr/bin/avr-gcc.exe",
+            "compilerPath": "C:/Users/ali/.platformio/packages/toolchain-atmelavr/bin/avr-gcc.exe",
             "compilerArgs": [
                 "-mmcu=atmega328p",
                 ""
