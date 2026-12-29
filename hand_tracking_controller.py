@@ -70,6 +70,7 @@ def clamp_servo_angle(angle: int) -> int:
     return max(SERVO_MIN_ANGLE, min(SERVO_MAX_ANGLE, int(angle)))
 
 
+
 class LandmarkState:
     """Lock-guarded hand-off between MediaPipe's callback thread and the vision loop."""
 
